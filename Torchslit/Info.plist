@@ -32,11 +32,6 @@
         <key>UIColorName</key>
         <string>LaunchScreenBackground</string>
     </dict>
-    <key>UIRequiredDeviceCapabilities</key>
-    <array>
-        <string>video-camera</string>
-        <string>torch</string>
-    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
