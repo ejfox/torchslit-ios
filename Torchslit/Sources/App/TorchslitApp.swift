@@ -2,12 +2,12 @@ import SwiftUI
 
 @main
 struct TorchslitApp: App {
-    @StateObject private var cameraManager = CameraManager()
+    @StateObject private var torch = TorchController()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(cameraManager)
+                .environmentObject(torch)
                 .preferredColorScheme(.dark)
         }
     }

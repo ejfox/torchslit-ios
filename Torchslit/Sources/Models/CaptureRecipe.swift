@@ -1,41 +1,20 @@
 import Foundation
 
-/// Metadata for a captured long exposure
-struct CaptureRecipe: Codable {
+/// A recorded light-painting sequence — the torch-event timeline for one session,
+/// exportable as JSON so a lighting setup can be reproduced exactly. (This app is
+/// the light; the image itself lives on your separate camera.)
+struct LightRecipe: Codable {
     let id: UUID
-    let capturedAt: Date
+    let recordedAt: Date
 
-    // Exposure info
     let totalDuration: TimeInterval
-    let frameCount: Int
-    let blendMode: String
-
-    // Torch events timeline
     let torchEvents: [TorchEvent]
 
-    // Camera settings (locked values)
-    let iso: Float?
-    let exposureDuration: Double?
-    let whiteBalance: WhiteBalanceValues?
-
-    init(
-        duration: TimeInterval,
-        frameCount: Int,
-        blendMode: BlendMode,
-        torchEvents: [TorchEvent],
-        iso: Float? = nil,
-        exposureDuration: Double? = nil,
-        whiteBalance: WhiteBalanceValues? = nil
-    ) {
+    init(duration: TimeInterval, torchEvents: [TorchEvent]) {
         self.id = UUID()
-        self.capturedAt = Date()
+        self.recordedAt = Date()
         self.totalDuration = duration
-        self.frameCount = frameCount
-        self.blendMode = blendMode.rawValue
         self.torchEvents = torchEvents
-        self.iso = iso
-        self.exposureDuration = exposureDuration
-        self.whiteBalance = whiteBalance
     }
 
     // MARK: - Export
@@ -62,13 +41,8 @@ struct CaptureRecipe: Codable {
         let durationStr = formatter.string(from: totalDuration) ?? "\(Int(totalDuration))s"
         let burstCount = torchEvents.filter { $0.type == .on }.count
 
-        return "\(durationStr) • \(frameCount) frames • \(burstCount) bursts"
+        return "\(durationStr) • \(burstCount) bursts"
     }
-}
-
-struct WhiteBalanceValues: Codable {
-    let temperature: Float
-    let tint: Float
 }
 
 // MARK: - Recipe Timeline View Model
@@ -86,14 +60,11 @@ enum RecipeEventType {
     case end
 }
 
-extension CaptureRecipe {
+extension LightRecipe {
     var timelineItems: [RecipeTimelineItem] {
         var items: [RecipeTimelineItem] = []
-
-        // Start
         items.append(RecipeTimelineItem(time: 0, label: "Start", type: .start))
 
-        // Torch events
         for event in torchEvents where event.type == .on {
             items.append(RecipeTimelineItem(
                 time: event.timestamp,
@@ -102,13 +73,7 @@ extension CaptureRecipe {
             ))
         }
 
-        // End
-        items.append(RecipeTimelineItem(
-            time: totalDuration,
-            label: "End",
-            type: .end
-        ))
-
+        items.append(RecipeTimelineItem(time: totalDuration, label: "End", type: .end))
         return items.sorted { $0.time < $1.time }
     }
 }
