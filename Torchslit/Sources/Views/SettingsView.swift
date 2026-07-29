@@ -21,7 +21,8 @@ struct SettingsView: View {
                         .foregroundColor(.secondary)
 
                     if torch.lightMode == .strobe {
-                        IntervalSettingsView()
+                        StrobeRateControl()
+                            .padding(.vertical, 4)
                     }
                 }
 
@@ -106,34 +107,6 @@ struct SettingsView: View {
         case .serious: return "Hot"
         case .critical: return "Critical"
         @unknown default: return "Unknown"
-        }
-    }
-}
-
-struct IntervalSettingsView: View {
-    @State private var interval: Double = 3.0
-    @State private var burstCount: Int = 0 // 0 = unlimited
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Interval")
-                Spacer()
-                Text("\(interval, specifier: "%.1f")s")
-                    .foregroundColor(.secondary)
-            }
-
-            Slider(value: $interval, in: 1...10, step: 0.5)
-
-            HStack {
-                Text("Burst Count")
-                Spacer()
-                Text(burstCount == 0 ? "Unlimited" : "\(burstCount)")
-                    .foregroundColor(.secondary)
-            }
-
-            Stepper("", value: $burstCount, in: 0...20)
-                .labelsHidden()
         }
     }
 }

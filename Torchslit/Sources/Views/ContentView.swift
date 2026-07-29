@@ -231,23 +231,27 @@ struct TorchControlsView: View {
                     .frame(width: 40)
             }
 
-            HStack(spacing: 8) {
-                ForEach(BurstDuration.allCases, id: \.self) { duration in
-                    Button(action: { torch.burstDuration = duration }) {
-                        Text(duration.label)
-                            .font(.caption)
-                            .fontWeight(torch.burstDuration == duration ? .bold : .regular)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                torch.burstDuration == duration
-                                    ? Color.yellow
-                                    : Color.gray.opacity(0.3)
-                            )
-                            .foregroundColor(
-                                torch.burstDuration == duration ? .black : .white
-                            )
-                            .clipShape(Capsule())
+            if torch.lightMode == .strobe {
+                StrobeRateControl()
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(BurstDuration.allCases, id: \.self) { duration in
+                        Button(action: { torch.burstDuration = duration }) {
+                            Text(duration.label)
+                                .font(.caption)
+                                .fontWeight(torch.burstDuration == duration ? .bold : .regular)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    torch.burstDuration == duration
+                                        ? Color.yellow
+                                        : Color.gray.opacity(0.3)
+                                )
+                                .foregroundColor(
+                                    torch.burstDuration == duration ? .black : .white
+                                )
+                                .clipShape(Capsule())
+                        }
                     }
                 }
             }
@@ -255,6 +259,49 @@ struct TorchControlsView: View {
         .padding()
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - Strobe Rate
+
+struct StrobeRateControl: View {
+    @EnvironmentObject var torch: TorchController
+
+    private let presets: [Double] = [2, 5, 10, 15, 20]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Image(systemName: "bolt.badge.clock")
+                    .foregroundColor(.secondary)
+
+                Slider(value: $torch.strobeHz, in: 1...25, step: 1)
+                    .tint(.yellow)
+                    .onChange(of: torch.strobeHz) { _, _ in torch.applyStrobeRate() }
+
+                Text("\(Int(torch.strobeHz)) Hz")
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 48, alignment: .trailing)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(presets, id: \.self) { hz in
+                    Button {
+                        torch.strobeHz = hz
+                        torch.applyStrobeRate()
+                    } label: {
+                        Text("\(Int(hz))")
+                            .font(.caption)
+                            .fontWeight(Int(torch.strobeHz) == Int(hz) ? .bold : .regular)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Int(torch.strobeHz) == Int(hz) ? Color.yellow : Color.gray.opacity(0.3))
+                            .foregroundColor(Int(torch.strobeHz) == Int(hz) ? .black : .white)
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+        }
     }
 }
 

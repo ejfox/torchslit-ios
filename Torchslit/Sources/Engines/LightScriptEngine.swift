@@ -9,6 +9,8 @@ final class LightScriptEngine {
     private let device: AVCaptureDevice
     private var intervalTimer: Timer?
     private var burstTimer: Timer?
+    private var strobeTimer: DispatchSourceTimer?
+    private let strobeQueue = DispatchQueue(label: "com.torchslit.strobe", qos: .userInteractive)
     private var currentScript: LightScript?
 
     // Event log for recipe export
@@ -30,6 +32,7 @@ final class LightScriptEngine {
     deinit {
         torchOff()
         stopIntervalBursts()
+        strobeTimer?.cancel()
     }
 
     // MARK: - Basic Torch Control
@@ -121,6 +124,67 @@ final class LightScriptEngine {
         burstTimer?.invalidate()
         burstTimer = nil
         torchOff()
+    }
+
+    // MARK: - Fast Strobe
+
+    /// Reliable strobe range. The torch is toggled via AVCaptureDevice
+    /// reconfiguration, which has real per-toggle latency — above ~20 Hz the LED
+    /// can't fully switch off between flashes, so gaps stop being clean. We cap
+    /// there and stay honest rather than promise disco rates the hardware fakes.
+    static let maxStrobeHz: Double = 25
+    static let minStrobeHz: Double = 0.5
+
+    /// Continuous strobe at `frequency` Hz, 50% duty. Toggles the torch directly
+    /// on a high-priority timer — deliberately bypassing burst()'s manual-use
+    /// cooldown/consecutive limits (which would cap it at ~10 Hz), but still
+    /// aborting if the device overheats. This is what turns a waved phone into a
+    /// dotted/dashed light trail.
+    func startStrobe(frequency: Double, intensity: Float) {
+        stopStrobe()
+        guard device.hasTorch, device.isTorchAvailable else { return }
+
+        let f = min(max(frequency, Self.minStrobeHz), Self.maxStrobeHz)
+        let halfPeriod = 1.0 / (f * 2.0)   // one toggle per half-cycle = 50% duty
+
+        var isOn = false
+        let timer = DispatchSource.makeTimerSource(queue: strobeQueue)
+        timer.schedule(deadline: .now(), repeating: halfPeriod, leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            // Thermal guard: fast strobing heats the LED quickly.
+            if !self.checkThermalState() {
+                self.stopStrobe()
+                return
+            }
+            isOn.toggle()
+            self.setTorchRaw(on: isOn, intensity: intensity)
+        }
+        strobeTimer = timer
+        timer.resume()
+    }
+
+    func stopStrobe() {
+        strobeTimer?.cancel()
+        strobeTimer = nil
+        torchOff()
+    }
+
+    /// Minimal, fast torch toggle for the strobe hot path — no logging, no safety
+    /// bookkeeping, no completion. Just flip the hardware as quickly as it allows.
+    private func setTorchRaw(on: Bool, intensity: Float) {
+        guard device.hasTorch, device.isTorchAvailable else { return }
+        do {
+            try device.lockForConfiguration()
+            if on {
+                try device.setTorchModeOn(level: min(max(intensity, 0.01), 1.0))
+            } else {
+                device.torchMode = .off
+            }
+            device.unlockForConfiguration()
+        } catch {
+            // Ignore transient lock failures — the next toggle recovers.
+        }
     }
 
     // MARK: - Light Script Playback

@@ -22,6 +22,7 @@ final class TorchController: ObservableObject {
     @Published var torchIntensity: Float = 0.8
     @Published var burstDuration: BurstDuration = .half
     @Published var lightMode: LightMode = .manual
+    @Published var strobeHz: Double = 10   // flashes/sec in .strobe mode
 
     @Published var elapsedTime: TimeInterval = 0
     @Published var burstCount: Int = 0
@@ -104,11 +105,7 @@ final class TorchController: ObservableObject {
             }
 
         if lightMode == .strobe {
-            lightEngine?.startIntervalBursts(
-                interval: 3.0,
-                duration: burstDuration.seconds,
-                intensity: torchIntensity
-            )
+            lightEngine?.startStrobe(frequency: strobeHz, intensity: torchIntensity)
         }
 
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -119,6 +116,7 @@ final class TorchController: ObservableObject {
 
         isRunning = false
         timerCancellable?.cancel()
+        lightEngine?.stopStrobe()
         lightEngine?.stopIntervalBursts()
         setTorchOn(false)
 
@@ -141,6 +139,13 @@ final class TorchController: ObservableObject {
         ) { [weak self] in
             Task { @MainActor in self?.isTorchActive = false }
         }
+    }
+
+    /// Live-apply a new strobe rate mid-session so dragging the slider is
+    /// immediately visible (startStrobe restarts cleanly).
+    func applyStrobeRate() {
+        guard isRunning, lightMode == .strobe else { return }
+        lightEngine?.startStrobe(frequency: strobeHz, intensity: torchIntensity)
     }
 
     /// Hold-to-light: torch stays on until turned off.
@@ -173,7 +178,7 @@ enum LightMode: String, CaseIterable {
     var hint: String {
         switch self {
         case .manual: return "Tap the bolt to paint one flash at a time."
-        case .strobe: return "Torch auto-pulses at a set interval while running."
+        case .strobe: return "Torch pulses at the set rate while running — wave the phone to draw a dotted trail."
         case .hold:   return "Hold the bolt to keep the torch on."
         }
     }
