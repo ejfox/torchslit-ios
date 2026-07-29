@@ -15,6 +15,7 @@ final class BulbCaptureEngine {
     private var metalDevice: MTLDevice?
     private var commandQueue: MTLCommandQueue?
     private var computePipeline: MTLComputePipelineState?
+    private var textureCache: CVMetalTextureCache?
 
     // Accumulation buffer (float for HDR accumulation)
     private var accumulationTexture: MTLTexture?
@@ -44,6 +45,10 @@ final class BulbCaptureEngine {
 
         metalDevice = mtlDevice
         commandQueue = mtlDevice.makeCommandQueue()
+
+        // Reusable CVPixelBuffer→MTLTexture cache. Built once here — creating a
+        // new cache every frame (as before) leaks and stalls the pipeline.
+        CVMetalTextureCacheCreate(nil, nil, mtlDevice, nil, &textureCache)
 
         // Load compute shader
         guard let library = mtlDevice.makeDefaultLibrary() else {
@@ -80,7 +85,10 @@ final class BulbCaptureEngine {
             mipmapped: false
         )
         descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
+        // .shared (not .private): the CPU must read this back in textureToImage()
+        // via getBytes(), which a private texture cannot do, and clear it via
+        // replace(region:). On iOS this is CPU+GPU accessible.
+        descriptor.storageMode = .shared
 
         accumulationTexture = device.makeTexture(descriptor: descriptor)
         textureWidth = width
@@ -91,7 +99,17 @@ final class BulbCaptureEngine {
     }
 
     private func clearAccumulationBuffer() {
-        // TODO: Clear texture to zeros
+        guard let texture = accumulationTexture else { return }
+        let w = texture.width, h = texture.height
+        // Zero the accumulator so the first frame blends against black, not
+        // uninitialized GPU memory. .shared storage makes this CPU write valid.
+        let zeros = [Float](repeating: 0, count: w * h * 4)
+        zeros.withUnsafeBytes { raw in
+            texture.replace(region: MTLRegionMake2D(0, 0, w, h),
+                            mipmapLevel: 0,
+                            withBytes: raw.baseAddress!,
+                            bytesPerRow: w * 16)   // rgba32Float = 16 bytes/px
+        }
     }
 
     // MARK: - Capture Control
@@ -155,10 +173,8 @@ final class BulbCaptureEngine {
 
         guard let accTexture = accumulationTexture else { return }
 
-        // Convert CVPixelBuffer to MTLTexture
-        var textureCache: CVMetalTextureCache?
-        CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
-
+        // Convert CVPixelBuffer to MTLTexture via the reusable cache built once
+        // in setupMetal().
         guard let cache = textureCache else { return }
 
         var cvTexture: CVMetalTexture?
@@ -220,6 +236,15 @@ final class BulbCaptureEngine {
     private func textureToImage() -> CGImage? {
         guard let texture = accumulationTexture,
               let device = metalDevice else { return nil }
+
+        // Flush: accumulation command buffers are committed but not waited on, so
+        // block until all queued GPU work has finished before reading the texture
+        // back — otherwise getBytes() sees a partially-written frame.
+        if let flush = commandQueue?.makeCommandBuffer() {
+            flush.commit()
+            flush.waitUntilCompleted()
+        }
+        _ = device
 
         let width = texture.width
         let height = texture.height

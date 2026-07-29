@@ -32,6 +32,8 @@ final class CameraManager: ObservableObject {
     private var captureStartTime: Date?
     private var timerCancellable: AnyCancellable?
     private var thermalObserver: NSObjectProtocol?
+    private let frameQueue = DispatchQueue(label: "com.torchslit.frames", qos: .userInitiated)
+    private var frameForwarder: FrameForwarder?
 
     // MARK: - Computed
 
@@ -93,6 +95,23 @@ final class CameraManager: ObservableObject {
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
             ]
             videoOutput.alwaysDiscardsLateVideoFrames = false
+
+            // Deliver frames to the accumulation engine. Without a sample-buffer
+            // delegate the output is added but never fires — the root cause of
+            // "never captures a frame." Runs on a dedicated serial queue, off-main;
+            // the engine gates on its own isAccumulating flag, so frames outside a
+            // capture are ignored.
+            let engine = bulbEngine
+            let forwarder = FrameForwarder { [weak self] pixelBuffer in
+                engine?.accumulateFrame(pixelBuffer)
+                guard let self else { return }
+                Task { @MainActor in
+                    guard self.isCapturing else { return }
+                    self.frameCount += 1
+                }
+            }
+            videoOutput.setSampleBufferDelegate(forwarder, queue: frameQueue)
+            frameForwarder = forwarder
 
             if session.canAddOutput(videoOutput) {
                 session.addOutput(videoOutput)
@@ -206,20 +225,28 @@ final class CameraManager: ObservableObject {
         isTorchActive = on
     }
 
-    // MARK: - Frame Callback
-
-    func didCaptureFrame(_ buffer: CVPixelBuffer) {
-        guard isCapturing else { return }
-
-        frameCount += 1
-        bulbEngine?.accumulateFrame(buffer)
-    }
-
     // MARK: - Save
 
     private func saveToPhotos(_ image: CGImage) async {
         // TODO: Save to Photos library with metadata
         print("Saving image: \(image.width)x\(image.height), \(frameCount) frames, \(formattedDuration)")
+    }
+}
+
+// MARK: - Frame Forwarder
+
+/// Bridges `AVCaptureVideoDataOutput`'s delegate callback (which fires on a
+/// background queue) to the accumulation engine. Kept as a separate NSObject so
+/// the `@MainActor` CameraManager doesn't have to be the delegate.
+private final class FrameForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let onFrame: (CVPixelBuffer) -> Void
+    init(onFrame: @escaping (CVPixelBuffer) -> Void) { self.onFrame = onFrame }
+
+    func captureOutput(_ output: AVCaptureOutput,
+                       didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        onFrame(pixelBuffer)
     }
 }
 
